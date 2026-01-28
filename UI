@@ -1,0 +1,257 @@
+User interface code/Program:
+import streamlit as st
+import pandas as pd
+import joblib
+import uuid
+import io
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+
+# -------------------------------------------------
+# PAGE CONFIG
+# -------------------------------------------------
+st.set_page_config(page_title="Placement Prediction System", layout="centered")
+
+# -------------------------------------------------
+# CSS STYLING
+# -------------------------------------------------
+st.markdown("""
+<style>
+div[data-testid="stFormSubmitButton"] button {
+    background-color: #2ecc71;
+    color: white;
+    font-size: 16px;
+    font-weight: bold;
+}
+div.stButton > button {
+    background-color: #f39c12;
+    color: white;
+    font-weight: bold;
+}
+.go-back button {
+    background-color: #3498db;
+    color: white;
+    font-weight: bold;
+}
+.result-card {
+    background-color: #f8f9fa;
+    padding: 20px;
+    border-radius: 12px;
+    border-left: 6px solid #2ecc71;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+}
+.result-title {
+    font-size: 20px;
+    font-weight: bold;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# -------------------------------------------------
+# LOAD MODEL
+# -------------------------------------------------
+pipeline = joblib.load("model/final_pipeline_feature_selected.joblib")
+
+# -------------------------------------------------
+# SESSION STATE INIT
+# -------------------------------------------------
+if "prediction" not in st.session_state:
+    st.session_state.prediction = None
+
+if "show_suggestions" not in st.session_state:
+    st.session_state.show_suggestions = False
+
+if "form_id" not in st.session_state:
+    st.session_state.form_id = str(uuid.uuid4())
+
+# -------------------------------------------------
+# PDF FUNCTION
+# -------------------------------------------------
+def generate_pdf(filename, student_data, prediction, suggestions):
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=A4)
+    width, height = A4
+
+    c.setFont("Helvetica-Bold", 16)
+    c.drawString(50, height - 50, "Student Placement Prediction Report")
+
+    c.setFont("Helvetica", 12)
+    y = height - 100
+
+    for key, value in student_data.items():
+        c.drawString(50, y, f"{key}: {value}")
+        y -= 20
+
+    y -= 10
+    c.drawString(50, y, f"Prediction Result: {prediction}")
+    y -= 30
+
+    if suggestions:
+        c.setFont("Helvetica-Bold", 13)
+        c.drawString(50, y, "Improvement Suggestions:")
+        y -= 25
+        c.setFont("Helvetica", 12)
+        for s in suggestions:
+            c.drawString(70, y, f"- {s}")
+            y -= 18
+
+    c.showPage()
+    c.save()
+    buffer.seek(0)
+    return buffer
+
+# -------------------------------------------------
+# TITLE
+# -------------------------------------------------
+st.image("assets/placement.gif", use_container_width=True)
+
+st.title("🎓 Student Placement Prediction")
+st.write("Enter details to predict placement status")
+
+# -------------------------------------------------
+# USER INPUT FORM
+# -------------------------------------------------
+with st.form(key=st.session_state.form_id):
+
+    ssc = st.number_input("SSLC / 10th Percentage", 0.0, 100.0)
+    hsc = st.number_input("PUC / 12th Percentage", 0.0, 100.0)
+    cgpa = st.number_input("CGPA", 0.0, 10.0)
+    backlogs = st.number_input("Number of Backlogs", 0, 10)
+
+    communication = st.slider("Communication Skill (1–10)", 1, 10)
+    technical = st.slider("Technical Skill (1–10)", 1, 10)
+    training_score = st.slider("Training Score (0–10)", 0, 10)
+
+    internships = st.selectbox("Have you done Internships ?", ["", "Yes", "No"])
+    projects = st.number_input("Number of Projects done", 0, 20)
+    placement_training = st.selectbox("Have you Attended Placement Training ?", ["", "Yes", "No"])
+    work_exp = st.selectbox("Do you have Work Experience?", ["", "Yes", "No"])
+    hackathon_count = st.slider("Total number of Hackathons Participated", 0, 10)
+
+    submitted = st.form_submit_button("Submit")
+
+# -------------------------------------------------
+# VALIDATION + PREDICTION
+# -------------------------------------------------
+if submitted:
+
+    if (
+        ssc == 0 or hsc == 0 or cgpa == 0 or
+        internships == "" or placement_training == "" or work_exp == ""
+    ):
+        st.warning("⚠️ Please fill all fields before submitting")
+        st.stop()
+
+    user_data = pd.DataFrame([{
+        "ssc_percentage": ssc,
+        "hsc_percentage": hsc,
+        "cgpa": cgpa,
+        "backlogs": backlogs,
+        "communication_skill": communication,
+        "technical_score": technical,
+        "internships": 1 if internships == "Yes" else 0,
+        "projects": projects,
+        "placementtraining": 1 if placement_training == "Yes" else 0,
+        "work_experience": 1 if work_exp == "Yes" else 0,
+        "hackathon_count": hackathon_count,
+        "training_score": training_score
+    }])
+
+    st.session_state.prediction = pipeline.predict(user_data)[0]
+    st.session_state.show_suggestions = False
+
+# -------------------------------------------------
+# RESULT SUMMARY CARD
+# -------------------------------------------------
+if st.session_state.prediction is not None:
+
+    status = "LIKELY TO BE PLACED ✅" if st.session_state.prediction == 1 else "NOT LIKELY TO BE PLACED ❌"
+
+    st.markdown(f"""
+    <div class="result-card">
+        <div class="result-title">📊 Result Summary</div>
+        <hr>
+        <b>SSC:</b> {ssc}%<br>
+        <b>HSC:</b> {hsc}%<br>
+        <b>CGPA:</b> {cgpa}<br>
+        <b>Backlogs:</b> {backlogs}<br>
+        <b>Communication:</b> {communication}/10<br>
+        <b>Technical:</b> {technical}/10<br>
+        <b>Internships:</b> {internships}<br>
+        <b>Projects:</b> {projects}<br>
+        <b>Hackathons:</b> {hackathon_count}<br>
+        <hr>
+        <b>Prediction:</b> {status}
+    </div>
+    """, unsafe_allow_html=True)
+
+# -------------------------------------------------
+# SUGGESTIONS + PDF
+# -------------------------------------------------
+suggestions = []
+
+if st.session_state.prediction == 0:
+    if cgpa < 7:
+        suggestions.append("Improve CGPA above 7.0")
+    if communication < 6:
+        suggestions.append("Improve communication skills")
+    if technical < 6:
+        suggestions.append("Strengthen technical skills")
+    if internships == "No":
+        suggestions.append("Complete at least one internship")
+    if projects < 2:
+        suggestions.append("Work on more projects")
+    if hackathon_count < 1:
+        suggestions.append("Participate in hackathons")
+
+    st.subheader("📈 Improvement Suggestions")
+    for s in suggestions:
+        st.write("•", s)
+
+# -------------------------------------------------
+# PDF DOWNLOAD
+# -------------------------------------------------
+if st.session_state.prediction is not None:
+
+    st.subheader("📄 Download Report")
+    pdf_name = st.text_input("Enter file name (without .pdf)", "placement_report")
+
+    if st.button("📥 Generate PDF"):
+        pdf_buffer = generate_pdf(
+            pdf_name,
+            student_data={
+                "SSC": ssc,
+                "HSC": hsc,
+                "CGPA": cgpa,
+                "Backlogs": backlogs,
+                "Communication Skill": communication,
+                "Technical Skill": technical,
+                "Internships": internships,
+                "Projects": projects,
+                "Hackathons": hackathon_count
+            },
+            prediction=status,
+            suggestions=suggestions
+        )
+
+        st.download_button(
+            "⬇️ Download PDF",
+            pdf_buffer,
+            file_name=f"{pdf_name}.pdf",
+            mime="application/pdf"
+        )
+
+
+# -------------------------------------------------
+# GO BACK (FULL RESET)
+# -------------------------------------------------
+col1, col2 = st.columns([7, 3])
+
+with col2:
+    st.markdown('<div class="go-back">', unsafe_allow_html=True)
+    if st.button("🔄 Go Back"):
+        st.session_state.form_id = str(uuid.uuid4())
+        st.session_state.prediction = None
+        st.session_state.show_suggestions = False
+        st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
